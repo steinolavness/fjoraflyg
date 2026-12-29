@@ -2,7 +2,7 @@
 
 **Spenn på deg jetpacken, hald fast i skjerfet og fly gjennom Sogndal.**
 
-Fjøraflyg er eit lite, fritt spel om å fly lågt over fjorden, gjennom sentrum, over Fosshaugane og heilt opp til Hodlekve. Det tek nokre sekund å lære og lang tid å meistre. Du spelar det rett i nettlesaren eller installerer det på telefonen, og det fungerer like godt i flymodus.
+Fjøraflyg er eit lite, fritt spel om å fly lågt over fjorden, gjennom sentrum, over Fosshaugane og heilt opp i Hodlekve. Det tek nokre sekund å lære og lang tid å meistre. Du spelar det rett i nettlesaren eller installerer det på telefonen, og det fungerer like godt i flymodus.
 
 ▶️ **Spel no:** `https://steinolavness.github.io/fjoraflyg/`
 
