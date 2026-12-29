@@ -1,7 +1,7 @@
 {
   "name": "Fjøraflyg",
   "short_name": "Fjøraflyg",
-  "description": "Flyg over Sogndalsfjøra. Spel offline.",
+  "description": "Flyg over Sogndalsfjøra og Hodlekve. Spel offline.",
   "lang": "nn",
   "start_url": "./",
   "scope": "./",

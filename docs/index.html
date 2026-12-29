@@ -29,7 +29,17 @@
     text-shadow: 0 1px 2px var(--djup); }
   .malar { width: clamp(90px, calc(var(--k) * 240px), 240px); height: 8px; background: rgba(11,60,93,.6); border-radius: 4px; overflow: hidden; margin-top: 3px; }
   .malar > i { display: block; height: 100%; background: var(--oransje); transform-origin: left; transform: scaleX(0); }
-  #saftbar { background: rgba(200,55,45,.25); } #saftbar > i { background: var(--raud); }
+  #kraftbar { background: rgba(200,55,45,.25); } #kraftbar > i { background: var(--raud); }
+  #status { position: absolute; left: calc(var(--k) * 16px); bottom: calc(var(--k) * 6px); display: flex; gap: 10px; align-items: center; background: rgba(11,60,93,.75); border-radius: 10px; padding: 2px 8px;
+    font-size: clamp(10px, calc(var(--k) * 18px), 18px); font-weight: 800; text-shadow: 0 1px 2px var(--djup); }
+  #kombo { background: var(--oransje); color: var(--djup); border-radius: 8px; padding: 0 6px; }
+  #skjold { width: 18px; height: 18px; border-radius: 50%; background: var(--oransje); }
+  #banner { position: absolute; left: 50%; top: 32%; transform: translateX(-50%); background: var(--djup); color: var(--sno); border-radius: 14px;
+    padding: 6px 18px; font-weight: 800; font-size: clamp(14px, calc(var(--k) * 30px), 30px); white-space: nowrap; pointer-events: none; }
+  .liste { text-align: left; margin: 4px 0; padding-left: 18px; font-size: 14px; } .liste li { margin: 2px 0; }
+  .garde { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; align-items: center; margin: 4px 0; }
+  .garde button { width: 48px; padding: 0; border: 3px solid transparent; } .garde button.valt { border-color: var(--sno); }
+  .garde button:disabled { opacity: .3; }
   #knappar { position: absolute; right: calc(var(--k) * 12px); top: calc(var(--k) * 6px); display: flex; gap: 8px; pointer-events: auto; }
   #knappar button { padding: 0; width: 48px; background: rgba(244,248,251,.85); color: var(--djup); display: grid; place-items: center; }
   #knappar button.av #lydBoge { display: none; }
@@ -60,11 +70,13 @@
     <canvas id="spel" aria-label="Spelflate: trykk og hald for å stige"></canvas>
     <div id="hud" hidden>
       <div id="tilsk"><span>Tilskodarar </span><span id="tal">0</span>
-        <div class="malar" id="tribune"><i></i></div><div class="malar" id="saftbar" hidden><i></i></div></div>
+        <div class="malar" id="tribune"><i></i></div><div class="malar" id="kraftbar" hidden><i></i></div></div>
+      <div id="status"><span id="etappeTxt">Etappe 1 · runde 1</span><span id="kombo">×1</span><span id="kraftTxt"></span><span id="skjold" hidden title="Skjold"></span></div>
       <div id="knappar"><button type="button" id="pauseKnapp" aria-label="Pause"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><rect x="6" y="5" width="4" height="14" fill="currentColor"/><rect x="14" y="5" width="4" height="14" fill="currentColor"/></svg></button><button type="button" id="lydHud" aria-label="Lyd av eller på"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path id="lydBoge" d="M16 8a5 5 0 0 1 0 8" stroke="currentColor" stroke-width="2" fill="none"/></svg></button></div>
     </div>
     <div id="boble" aria-live="polite" hidden></div>
     <div id="toast" aria-live="polite" hidden></div>
+    <div id="banner" hidden></div>
 
     <section id="meny" class="panel"><div class="kort">
       <h1>Fjøraflyg</h1><p class="liten">Trykk og hald for å stige. Slepp for å falle.</p><p class="liten" id="menyRekord"></p>
@@ -73,6 +85,8 @@
         <button type="button" class="sek" id="selfieKnapp">Selfie</button>
         <button type="button" class="sek" id="lyd">Lyd: på</button>
         <button type="button" class="sek" id="sognaord">Sognaord: på</button>
+        <button type="button" class="sek" id="oppdragKnapp">Oppdrag</button>
+        <button type="button" class="sek" id="gardeKnapp">Garderobe</button>
         <button type="button" class="sek" id="ordbokKnapp">Ordboka</button>
         <button type="button" class="sek" id="installer" hidden>Installer app</button>
         <button type="button" class="sek" id="omKnapp">Om</button>
@@ -84,6 +98,8 @@
     <section id="slutt" class="panel" hidden><div class="kort">
       <h2 id="referat"></h2><p id="sluttReplikk" class="liten"></p>
       <p><b id="sluttTal"></b> tilskodarar · Rekord: <b id="sluttRekord"></b> <span id="nyRekord" hidden>– ny rekord!</span></p>
+      <p class="liten" id="sluttEtappe"></p><ul class="liste" id="sluttOppdrag"></ul>
+      <p class="liten">Rang: <b id="sluttRang"></b> · Stjerner: <b id="sluttStjerner"></b></p>
       <div class="rad"><button type="button" id="igjen">Spel igjen</button><button type="button" class="sek" id="sluttMeny">Meny</button></div></div></section>
 
     <section id="selfiepanel" class="panel" hidden><div class="kort">
@@ -105,8 +121,17 @@
     <section id="ordbok" class="panel" hidden><div class="kort"><h2>Ordboka</h2><p id="ordTal" class="liten"></p><ul id="ordliste"></ul>
       <div class="rad"><button type="button" class="sek tilbake">Tilbake</button></div></div></section>
 
+    <section id="oppdragpanel" class="panel" hidden><div class="kort"><h2>Oppdrag</h2>
+      <p class="liten">Rang: <b id="rangTxt"></b> · <span id="stjerneTxt"></span></p><ul class="liste" id="oppdragListe"></ul>
+      <div class="rad"><button type="button" class="sek tilbake">Tilbake</button></div></div></section>
+
+    <section id="garderobe" class="panel" hidden><div class="kort"><h2>Garderobe</h2>
+      <p class="liten">Berre utsjånad – endrar ikkje spelet.</p>
+      <div class="garde" id="gSkjerf"><span>Skjerf</span></div><div class="garde" id="gJetpack"><span>Jetpack</span></div><div class="garde" id="gFlamme"><span>Flamme</span></div>
+      <div class="rad"><button type="button" class="sek tilbake">Tilbake</button></div></div></section>
+
     <section id="om" class="panel" hidden><div class="kort"><h2>Om Fjøraflyg</h2>
-      <p class="liten">Eit fritt og ope jetpack-spel over Sogndalsfjøra. All grafikk og lyd er laga i kode.</p>
+      <p class="liten">Eit fritt og ope jetpack-spel over Sogndalsfjøra og Hodlekve. All grafikk og lyd er laga i kode.</p>
       <p class="liten">Selfien blir lagra berre på eininga og blir aldri lasta opp. Ingen analyse, ingen eksterne kall.</p>
       <p class="liten">Versjon <span id="versjon"></span></p>
       <div class="rad"><button type="button" class="sek tilbake">Tilbake</button></div></div></section>

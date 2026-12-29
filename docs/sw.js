@@ -1,8 +1,8 @@
 // Fjøraflyg – service worker: precache, cache-first med nettverks-fallback, offline navigasjon.
-const CACHE_VERSION = 'fjoraflyg-v1';
+const CACHE_VERSION = 'fjoraflyg-v2';
 const PRECACHE = [
   './index.html', './manifest.webmanifest',
-  './js/core.js', './js/ord.js', './js/render.js', './js/store.js', './js/audio.js', './js/main.js',
+  './js/core.js', './js/ord.js', './js/etappar.js', './js/render.js', './js/store.js', './js/audio.js', './js/main.js',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png',
 ];
 self.addEventListener('install', (e) => {
