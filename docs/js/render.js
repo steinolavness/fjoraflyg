@@ -1,177 +1,240 @@
-// Fjøraflyg – teikning. Les berre state; endrar han aldri. Flat vektor, ingen konturar.
-import { VERD, R, TAK, SPELAR_X, LOOP_LENGD, LAG, STADER, MYNT_R } from './core.js';
+// Fjøraflyg v2 – teikning. Les berre tilstanden; endrar han aldri. Flat vektor, 2–3 fargar per objekt, ingen konturar.
+import { VERD, R, TAK, GOLV, SPELAR_X, LAG, STADER, ETAPPAR, LOOP_LENGD, MYNT_R, KRAFT_R, FLOKK, farleg, etappeVed } from './core.js';
+import { HINDER } from './etappar.js';
 
-export const P = { fjord: '#1E6FA8', djup: '#0B3C5D', sno: '#F4F8FB', oransje: '#FF8A1F', raud: '#C8372D', eng: '#6FAE4B', krem: '#E8D9B0', skum: '#3A2E5A' };
-const BAKKE = 612; // grunnlinje for stadlaget
-let ctx = null, selfie = null, himmelDag = null, himmelKveld = null;
-const fliser = { fjell: null, rygg: null }, sprite = {};
-const hist = { t: new Float32Array(256), y: new Float32Array(256), i: 0 };
-const kast = { t0: -9, y: 0 }; let flamme = 0;
+export const P = { fjord: '#1E6FA8', djup: '#0B3C5D', sno: '#F4F8FB', oransje: '#FF8A1F', raud: '#C8372D', eng: '#6FAE4B', krem: '#E8D9B0',
+  skum: '#3A2E5A', is: '#BFE3F2', gran: '#1F4D3A', morell: '#8E1B2E', gul: '#FFD45A', graa: '#5B6670' };
+const BAKKE = 612;
+const TEST = typeof location !== 'undefined' && new URLSearchParams(location.search).get('test') === '1';
+let c = null, selfie = null, flamme = 0;
+const lagCache = new Map(); // berre gjeldande og neste etappe
+const kast = { t0: -9, y: 0 }, fade = { fra: -1, t0: -9 };
+let bannerE = -1, sisteE = 0;
+export const teljar = {}; // berre fylt med ?test=1
+const tel = TEST ? (k) => { teljar[k] = (teljar[k] || 0) + 1; } : () => {};
+export const kosmetikk = { skjerf: P.raud, jetpack: P.djup, flamme: P.oransje };
 
-// Små teiknehjelparar
-const rect = (c, f, x, y, w, h) => { c.fillStyle = f; c.fillRect(x, y, w, h); };
-const sirkel = (c, f, x, y, r) => { c.fillStyle = f; c.beginPath(); c.arc(x, y, r, 0, 6.2832); c.fill(); };
-function poly(c, f, p) { c.fillStyle = f; c.beginPath(); c.moveTo(p[0], p[1]); for (let i = 2; i < p.length; i += 2) c.lineTo(p[i], p[i + 1]); c.closePath(); c.fill(); }
-function lerret(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
-const tekst = (c, f, t, x, y, px, maks = 1e4) => { c.fillStyle = f; c.font = `bold ${px}px system-ui, sans-serif`; c.textAlign = 'center'; c.fillText(t, x, y, maks); };
-const glatt = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-const vindauge = (c, f, x0, y0, nx, ny, dx, dy, w, h) => { for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) rect(c, f, x0 + i * dx, y0 + j * dy, w, h); };
+const rect = (f, x, y, w, h) => { c.fillStyle = f; c.fillRect(x, y, w, h); };
+const sirk = (f, x, y, r) => { c.fillStyle = f; c.beginPath(); c.arc(x, y, r, 0, 6.2832); c.fill(); };
+function poly(f, ...p) { c.fillStyle = f; c.beginPath(); c.moveTo(p[0], p[1]); for (let i = 2; i < p.length; i += 2) c.lineTo(p[i], p[i + 1]); c.closePath(); c.fill(); }
+function tekst(f, t, x, y, px) { c.fillStyle = f; c.font = `bold ${px}px system-ui, sans-serif`; c.textAlign = 'center'; c.fillText(t, x, y); }
+function lerret(w, h) { const k = document.createElement('canvas'); k.width = w; k.height = h; return k; }
+const vind = (f, x0, y0, nx, ny, dx, dy, w, h) => { for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) rect(f, x0 + i * dx, y0 + j * dy, w, h); };
+function hus(x, w, h, vegg, tak) { rect(vegg, x, BAKKE - h, w, h); poly(tak, x - 6, BAKKE - h, x + w / 2, BAKKE - h - w * 0.35, x + w + 6, BAKKE - h); }
+function skilt(namn, x, y) { if (!namn) return; c.font = 'bold 15px system-ui, sans-serif'; const w = c.measureText(namn).width + 14; rect(P.djup, x - w / 2, y - 18, w, 24); tekst(P.sno, namn, x, y, 15); }
 
-// Stadsprites: [breidd, høgd, teiknefunksjon]; botn = h
+// ---------- Stader (maks ~25 linjer kvar) ----------
 const STAD = {
-  fjord: [520, 250, (c) => { poly(c, P.djup, [0, 250, 140, 40, 260, 250]); poly(c, P.sno, [140, 40, 105, 105, 175, 105]); poly(c, P.djup, [200, 250, 360, 10, 520, 250]); poly(c, P.sno, [360, 10, 318, 82, 402, 82]); rect(c, P.fjord, 0, 215, 520, 35); }],
-  dampskipskaien: [300, 120, (c) => { rect(c, P.krem, 0, 92, 300, 12); for (let x = 10; x < 300; x += 40) rect(c, P.djup, x, 104, 8, 16); rect(c, P.raud, 170, 40, 100, 52); poly(c, P.djup, [160, 42, 220, 12, 280, 42]); rect(c, P.sno, 190, 58, 24, 18); rect(c, P.sno, 228, 58, 24, 18); }],
-  hofslund: [320, 230, (c) => { rect(c, P.krem, 20, 90, 280, 140); poly(c, P.djup, [10, 92, 160, 30, 310, 92]); poly(c, P.krem, [110, 92, 160, 50, 210, 92]); poly(c, P.djup, [40, 92, 75, 40, 110, 92]); poly(c, P.djup, [210, 92, 245, 40, 280, 92]); vindauge(c, P.djup, 40, 110, 9, 3, 28, 36, 14, 22); rect(c, P.djup, 20, 170, 280, 5); rect(c, P.raud, 145, 196, 30, 34); }],
-  baardsen: [80, 120, (c) => { rect(c, P.krem, 15, 80, 50, 40); rect(c, P.djup, 32, 40, 16, 40); sirkel(c, P.djup, 40, 32, 10); poly(c, P.djup, [28, 50, 14, 70, 20, 72, 34, 56]); }],
-  smahus: [300, 110, (c) => { const f = [P.raud, P.sno, P.krem]; for (let i = 0; i < 3; i++) { const x = i * 100; rect(c, f[i], x + 10, 50, 80, 60); poly(c, P.djup, [x, 52, x + 50, 14, x + 100, 52]); rect(c, P.djup, x + 40, 80, 18, 30); } }],
-  sentrumspark: [300, 120, (c) => { for (const x of [30, 120, 260]) { rect(c, P.djup, x - 4, 70, 8, 50); sirkel(c, P.eng, x, 60, 30); } rect(c, P.krem, 150, 100, 80, 20); poly(c, P.sno, [168, 100, 182, 40, 196, 100]); poly(c, P.fjord, [176, 100, 182, 62, 188, 100]); }],
-  krydder: [200, 170, (c) => { rect(c, P.krem, 20, 70, 160, 100); poly(c, P.raud, [10, 72, 100, 10, 190, 72]); poly(c, P.krem, [70, 72, 100, 40, 130, 72]); vindauge(c, P.djup, 40, 90, 4, 2, 36, 40, 16, 24); rect(c, P.djup, 90, 135, 22, 35); }],
-  kommunehuset: [300, 180, (c) => { rect(c, P.sno, 0, 30, 300, 150); rect(c, P.djup, 0, 24, 300, 8); vindauge(c, P.fjord, 18, 48, 10, 3, 28, 40, 16, 24); rect(c, P.djup, 130, 140, 40, 40); }],
-  kulturhuset: [280, 170, (c) => { rect(c, P.djup, 0, 40, 280, 130); rect(c, P.oransje, 0, 40, 280, 14); rect(c, P.sno, 90, 70, 100, 34); tekst(c, P.djup, 'KINO', 140, 97, 26); vindauge(c, P.fjord, 20, 120, 6, 1, 44, 0, 30, 36); }],
-  meieriet: [260, 170, (c) => { rect(c, P.raud, 0, 60, 260, 110); poly(c, P.djup, [-6, 62, 130, 20, 266, 62]); rect(c, P.raud, 200, 0, 22, 50); vindauge(c, P.sno, 20, 80, 6, 2, 40, 40, 20, 26); }],
-  fosshaugane: [700, 200, (c) => {
-    const namn = ['Sognekrafttribuna', 'Lerumtribuna', 'Sparebanken Norge tribuna', 'AMFI-Sogningen tribuna'];
-    rect(c, P.eng, 0, 185, 700, 15);
-    for (let i = 0; i < 4; i++) { const x = 10 + i * 172; rect(c, P.djup, x, 80, 160, 105); poly(c, P.fjord, [x - 6, 82, x + 80, 58, x + 166, 82]); rect(c, P.sno, x + 6, 62 - 30, 148, 22); tekst(c, P.djup, namn[i], x + 80, 48, 13, 140); }
-  }],
-  staonopao: [300, 160, (c) => { rect(c, P.djup, 20, 20, 10, 140); rect(c, P.djup, 270, 20, 10, 140); rect(c, P.oransje, 30, 26, 240, 70); tekst(c, P.djup, 'Stao no pao', 150, 72, 34); }],
-  sognahallen: [360, 150, (c) => { rect(c, P.fjord, 0, 40, 360, 110); poly(c, P.sno, [0, 42, 30, 20, 330, 20, 360, 42]); rect(c, P.sno, 0, 70, 360, 10); rect(c, P.djup, 160, 110, 40, 40); }],
-  stedje: [220, 230, (c) => { rect(c, P.sno, 30, 120, 170, 110); poly(c, P.djup, [20, 122, 115, 62, 210, 122]); rect(c, P.sno, 0, 80, 50, 150); poly(c, P.djup, [-4, 82, 25, 0, 54, 82]); vindauge(c, P.djup, 60, 145, 4, 1, 36, 0, 14, 34); rect(c, P.djup, 15, 180, 20, 50); }],
-  frukthagar: [420, 110, (c) => { for (let i = 0; i < 7; i++) { const x = 30 + i * 60; rect(c, P.djup, x - 3, 70, 6, 40); sirkel(c, P.eng, x, 58, 26); for (let k = 0; k < 4; k++) sirkel(c, P.raud, x - 12 + (k % 2) * 22, 48 + (k >> 1) * 20, 5); } }],
-  haukasen: [320, 120, (c) => { rect(c, P.eng, 0, 100, 320, 20); rect(c, P.sno, 30, 60, 120, 40); rect(c, P.djup, 30, 56, 120, 6); rect(c, P.fjord, 120, 30, 20, 30); poly(c, P.sno, [200, 40, 280, 34, 292, 40, 280, 46]); poly(c, P.raud, [232, 37, 222, 22, 232, 22, 246, 37]); poly(c, P.sno, [270, 36, 284, 24, 290, 24, 286, 36]); }],
-  lerum: [340, 230, (c) => { rect(c, P.djup, 0, 110, 340, 120); poly(c, P.fjord, [0, 112, 60, 80, 120, 112, 180, 80, 240, 112, 300, 80, 340, 112]); rect(c, P.raud, 270, 0, 26, 112); rect(c, P.sno, 270, 20, 26, 8); vindauge(c, P.fjord, 20, 140, 8, 2, 40, 40, 24, 20); }],
-  sentrumslys: [420, 160, (c) => { for (let i = 0; i < 5; i++) rect(c, P.djup, i * 84, 160 - (60 + (i * 37) % 70), 78, 60 + (i * 37) % 70); }],
+  fjord(x) { rect(P.fjord, x - 300, BAKKE - 20, 600, 20); poly(P.sno, x - 60, BAKKE - 22, x - 20, BAKKE - 60, x - 20, BAKKE - 22); rect(P.djup, x - 80, BAKKE - 22, 90, 8); },
+  dampskipskaien(x) { rect(P.krem, x - 140, BAKKE - 30, 280, 30); rect(P.djup, x - 140, BAKKE - 8, 280, 8); for (let i = 0; i < 6; i++) rect(P.djup, x - 130 + i * 50, BAKKE - 46, 8, 20);
+    rect(P.raud, x + 40, BAKKE - 110, 80, 60); poly(P.djup, x + 34, BAKKE - 110, x + 80, BAKKE - 140, x + 126, BAKKE - 110); },
+  hofslund(x) { hus(x - 90, 180, 150, P.sno, P.djup); vind(P.fjord, x - 76, BAKKE - 136, 7, 4, 24, 32, 14, 18); rect(P.oransje, x - 20, BAKKE - 40, 40, 40); },
+  baardsen(x) { rect(P.graa, x - 30, BAKKE - 40, 60, 40); sirk(P.djup, x, BAKKE - 98, 14); rect(P.djup, x - 12, BAKKE - 86, 24, 46); rect(P.djup, x + 12, BAKKE - 80, 22, 8); },
+  smahus(x) { hus(x - 160, 80, 70, P.raud, P.djup); hus(x - 50, 70, 60, P.krem, P.raud); hus(x + 50, 90, 80, P.sno, P.djup); vind(P.djup, x + 62, BAKKE - 60, 3, 1, 26, 0, 12, 16); },
+  sentrumspark(x) { rect(P.eng, x - 150, BAKKE - 14, 300, 14); for (let i = 0; i < 4; i++) { rect(P.djup, x - 120 + i * 80, BAKKE - 60, 8, 46); sirk(P.eng, x - 116 + i * 80, BAKKE - 76, 28); } },
+  krydder(x) { hus(x - 70, 140, 90, P.krem, P.raud); rect(P.oransje, x - 50, BAKKE - 70, 100, 18); vind(P.djup, x - 56, BAKKE - 44, 4, 1, 32, 0, 18, 24); },
+  kommunehuset(x) { rect(P.sno, x - 120, BAKKE - 170, 240, 170); vind(P.fjord, x - 104, BAKKE - 156, 8, 5, 28, 30, 16, 18); rect(P.djup, x - 120, BAKKE - 178, 240, 10); },
+  kulturhuset(x) { rect(P.krem, x - 130, BAKKE - 140, 260, 140); poly(P.raud, x - 140, BAKKE - 140, x + 140, BAKKE - 140, x + 90, BAKKE - 190, x - 60, BAKKE - 190); rect(P.djup, x - 30, BAKKE - 60, 60, 60); },
+  meieriet(x) { hus(x - 110, 220, 110, P.sno, P.graa); rect(P.graa, x + 60, BAKKE - 200, 30, 90); vind(P.djup, x - 96, BAKKE - 90, 6, 2, 34, 36, 18, 18); },
+  fosshaugane(x, s) { // fire tribunar som fyller seg etter tilskodarar
+    const fyll = Math.min(1, s.tilskodarar / 7025), pos = [[-360, 220], [-120, 240], [140, 240], [400, 220]];
+    rect(P.eng, x - 480, BAKKE - 16, 1000, 16);
+    for (let k = 0; k < 4; k++) { const tx = x + pos[k][0], w = pos[k][1]; rect(P.djup, tx - w / 2, BAKKE - 130, w, 114); rect(P.raud, tx - w / 2, BAKKE - 140, w, 12);
+      const n = Math.floor(fyll * 40); for (let i = 0; i < n; i++) sirk(i % 3 ? P.sno : P.oransje, tx - w / 2 + 12 + (i % 10) * (w - 24) / 9, BAKKE - 112 + Math.floor(i / 10) * 24, 6); }
+    for (const dx of [-500, 520]) { rect(P.graa, x + dx, BAKKE - 260, 10, 244); rect(P.krem, x + dx - 20, BAKKE - 276, 50, 20); }
+  },
+  staonopao(x) { rect(P.raud, x - 150, BAKKE - 70, 300, 46); tekst(P.sno, 'Stao no pao', x, BAKKE - 37, 28); rect(P.djup, x - 140, BAKKE - 24, 8, 24); rect(P.djup, x + 132, BAKKE - 24, 8, 24); },
+  sognahallen(x) { rect(P.fjord, x - 150, BAKKE - 120, 300, 120); poly(P.djup, x - 160, BAKKE - 120, x, BAKKE - 170, x + 160, BAKKE - 120); rect(P.sno, x - 30, BAKKE - 60, 60, 60); },
+  stedje(x) { hus(x - 60, 120, 80, P.sno, P.raud); rect(P.sno, x - 18, BAKKE - 150, 36, 70); poly(P.djup, x - 24, BAKKE - 150, x, BAKKE - 210, x + 24, BAKKE - 150); },
+  frukthagar(x) { for (let i = 0; i < 6; i++) { const tx = x - 250 + i * 100; rect(P.djup, tx - 4, BAKKE - 50, 8, 50); sirk(P.eng, tx, BAKKE - 74, 34); sirk(i % 2 ? P.raud : P.morell, tx - 12, BAKKE - 70, 6); sirk(P.raud, tx + 10, BAKKE - 84, 6); } },
+  haukasen(x) { rect(P.graa, x - 260, BAKKE - 10, 520, 10); rect(P.sno, x - 40, BAKKE - 90, 80, 80); rect(P.fjord, x - 30, BAKKE - 110, 60, 20); rect(P.raud, x + 120, BAKKE - 60, 6, 50); poly(P.oransje, x + 126, BAKKE - 60, x + 160, BAKKE - 52, x + 126, BAKKE - 44); },
+  rindabotn(x) { rect(P.graa, x - 160, BAKKE - 8, 320, 8); hus(x - 40, 100, 70, P.raud, P.djup); rect(P.djup, x + 90, BAKKE - 100, 6, 100); rect(P.djup, x + 80, BAKKE - 110, 26, 16); rect(P.sno, x - 120, BAKKE - 80, 6, 80); for (let i = 0; i < 5; i++) rect(P.djup, x - 124, BAKKE - 76 + i * 14, 14, 3); },
+  holentrekket(x) { c.fillStyle = P.djup; c.save(); c.translate(x - 220, BAKKE); c.rotate(-0.42); c.fillRect(0, -4, 520, 4); for (let i = 1; i < 6; i++) c.fillRect(i * 85, -4, 4, 40); c.restore(); rect(P.graa, x - 230, BAKKE - 60, 14, 60); },
+  neumantrekket(x) { c.fillStyle = P.graa; c.save(); c.translate(x - 160, BAKKE); c.rotate(-0.33); c.fillRect(0, -3, 380, 3); for (let i = 1; i < 5; i++) c.fillRect(i * 80, -3, 3, 30); c.restore(); },
+  hodlekvetrekket(x) { c.fillStyle = P.djup; c.save(); c.translate(x - 200, BAKKE); c.rotate(-0.28); c.fillRect(0, -3, 440, 3); for (let i = 1; i < 6; i++) c.fillRect(i * 75, -3, 3, 32); c.restore(); rect(P.raud, x - 214, BAKKE - 40, 26, 40); },
+  dalalaaven(x) { hus(x - 80, 160, 90, P.morell, P.djup); rect(P.krem, x - 30, BAKKE - 54, 60, 54); rect(P.oransje, x - 60, BAKKE - 82, 40, 20); rect(P.oransje, x + 20, BAKKE - 82, 40, 20); },
+  slalombakkar(x) { poly(P.sno, x - 300, BAKKE, x - 40, BAKKE - 220, x + 300, BAKKE); for (let i = 0; i < 6; i++) { rect(i % 2 ? P.raud : P.fjord, x - 200 + i * 60, BAKKE - 40 - (i < 4 ? i : 6 - i) * 40, 4, 22); } },
+  langrennsstadion(x) { rect(P.sno, x - 260, BAKKE - 12, 520, 12); for (let i = 0; i < 5; i++) { rect(P.graa, x - 220 + i * 110, BAKKE - 120, 6, 108); rect(P.gul, x - 228 + i * 110, BAKKE - 128, 22, 10); } rect(P.djup, x - 60, BAKKE - 60, 120, 48); },
+  ryssete(x) { for (let i = 0; i < 5; i++) { const tx = x - 160 + i * 80, h = 80 - i * 12; poly(P.gran, tx - 24, BAKKE, tx, BAKKE - h, tx + 24, BAKKE); } },
+  hoegehaug(x) { poly(P.sno, x - 260, BAKKE, x, BAKKE - 200, x + 260, BAKKE); poly(P.is, x - 60, BAKKE - 154, x, BAKKE - 200, x + 60, BAKKE - 154); rect(P.djup, x - 3, BAKKE - 236, 6, 36); rect(P.raud, x + 3, BAKKE - 236, 22, 12); },
+  kalvavatni(x) { c.fillStyle = P.is; c.beginPath(); c.ellipse(x, BAKKE - 8, 220, 16, 0, 0, 6.2832); c.fill(); rect(P.sno, x - 120, BAKKE - 12, 80, 3); },
+  lerum(x) { rect(P.graa, x - 200, BAKKE - 150, 400, 150); rect(P.djup, x - 120, BAKKE - 260, 34, 110); rect(P.djup, x + 60, BAKKE - 230, 30, 80); vind(P.gul, x - 180, BAKKE - 130, 9, 3, 42, 40, 20, 14); },
+  sentrumslys(x, s, lys) { for (let i = 0; i < 6; i++) { const hx = x - 300 + i * 110, h = 70 + (i % 3) * 30; rect(i % 2 ? P.djup : P.skum, hx, BAKKE - h, 90, h);
+    for (let j = 0; j < 4; j++) rect(lys > (i * 4 + j) / 24 ? P.gul : P.graa, hx + 10 + (j % 2) * 44, BAKKE - h + 14 + Math.floor(j / 2) * 26, 18, 14); } },
 };
-const LYS = []; // vindauge i sentrumslys som blir tende i skumringa: [x, y]
-for (let i = 0; i < 5; i++) { const h = 60 + (i * 37) % 70; for (let y = 160 - h + 12; y < 150; y += 22) for (let x = 10; x < 70; x += 20) LYS.push(i * 84 + x, y); }
 
-// Periodisk fjellprofil (heiltalsperiodar over flisa gir sømlaus skjøt)
-function profil(c, f, w, h, base, amp, per, fase) {
-  c.fillStyle = f; c.beginPath(); c.moveTo(0, h);
-  let sum = 0; for (let k = 0; k < per.length; k++) sum += 1 / (k + 1);
-  for (let x = 0; x <= w; x += 10) { let y = 0; for (let k = 0; k < per.length; k++) y += Math.abs(Math.sin((x / w) * Math.PI * per[k] + fase[k])) / (k + 1); c.lineTo(x, base - amp * y / sum); }
-  c.lineTo(w, h); c.closePath(); c.fill();
+// ---------- Førehandsrenderte lag (himmel + fjell + fjellrygg) per etappe ----------
+function profil(f, w, base, amp, per, fase, k) {
+  k.fillStyle = f; k.beginPath(); k.moveTo(0, VERD.h);
+  for (let x = 0; x <= w; x += 16) k.lineTo(x, base - amp * (0.6 * Math.sin(x / per * 6.2832 + fase) + 0.4 * Math.sin(x / per * 15.7 + fase * 2)));
+  k.lineTo(w, VERD.h); k.closePath(); k.fill();
 }
+function lagFor(e) {
+  if (lagCache.has(e)) return lagCache.get(e);
+  const et = ETAPPAR[e], himmel = lerret(VERD.b, VERD.h), hk = himmel.getContext('2d');
+  const gr = hk.createLinearGradient(0, 0, 0, VERD.h); gr.addColorStop(0, et.himmel[0]); gr.addColorStop(1, et.himmel[1]); // einaste gradient
+  hk.fillStyle = gr; hk.fillRect(0, 0, VERD.b, VERD.h);
+  const W = 2048, fjell = lerret(W, VERD.h), rygg = lerret(W, VERD.h);
+  const fk = fjell.getContext('2d'); profil(et.fjell, W, 380, 150, W / 2, e, fk);
+  if (e === 4 || e === 0) profil(P.sno, W, 330, 120, W / 2, e, fk); // snøtoppar
+  if (e !== 4) { fk.globalCompositeOperation = 'source-atop'; fk.fillStyle = et.fjell; fk.fillRect(0, 380, W, VERD.h); fk.globalCompositeOperation = 'source-over'; }
+  profil(et.rygg, W, 520, 50, W / 4, e * 1.7, rygg.getContext('2d'));
+  const l = { himmel, fjell, rygg, W };
+  lagCache.set(e, l);
+  return l;
+}
+function rydLag(e) { const n = (e + 1) % 6; for (const k of [...lagCache.keys()]) if (k !== e && k !== n && k !== fade.fra) lagCache.delete(k); }
+function flis(img, faktor, x, W) { const off = ((x * faktor) % W + W) % W; c.drawImage(img, -off, 0); if (W - off < VERD.b) c.drawImage(img, W - off, 0); }
+function bakgrunn(e, s) { const l = lagFor(e); c.drawImage(l.himmel, 0, 0); flis(l.fjell, LAG[0].faktor, s.x, l.W); flis(l.rygg, LAG[1].faktor, s.x, l.W); }
 
-export function init(canvas) {
-  ctx = canvas.getContext('2d');
-  himmelDag = ctx.createLinearGradient(0, 0, 0, 620); himmelDag.addColorStop(0, P.fjord); himmelDag.addColorStop(1, P.sno);
-  himmelKveld = ctx.createLinearGradient(0, 0, 0, 620); himmelKveld.addColorStop(0, P.skum); himmelKveld.addColorStop(1, P.oransje);
-  const fj = lerret(2000, 380), a = fj.getContext('2d');
-  profil(a, P.sno, 2000, 380, 380, 330, [3, 5, 8], [0.3, 1.1, 2.0]); // snøtoppar = same profil, forskyvd
-  profil(a, P.djup, 2000, 380, 430, 330, [3, 5, 8], [0.3, 1.1, 2.0]);
-  fliser.fjell = fj;
-  const ry = lerret(2500, 220), b = ry.getContext('2d');
-  profil(b, P.eng, 2500, 220, 220, 150, [4, 6, 10], [0.7, 0.2, 1.4]); b.globalAlpha = 0.35; profil(b, P.djup, 2500, 220, 230, 100, [6, 10], [1.0, 0.5]); b.globalAlpha = 1;
-  fliser.rygg = ry;
-  for (const id in STAD) { const [w, h, f] = STAD[id]; const c = lerret(w, h); f(c.getContext('2d')); sprite[id] = c; }
-}
+export function init(canvas) { c = canvas.getContext('2d'); lagFor(0); lagFor(1); }
 export function settSelfie(bm) { if (selfie && selfie !== bm && selfie.close) selfie.close(); selfie = bm || null; }
 export function harSelfie() { return !!selfie; }
-
-// Andlet: selfie klipt til sirkel med tynn kvit kant, elles innebygd smilefigur
-export function teiknAndlet(c, x, y, r, bm = selfie) {
-  if (bm) {
-    c.save(); c.beginPath(); c.arc(x, y, r, 0, 6.2832); c.clip(); c.drawImage(bm, x - r, y - r, 2 * r, 2 * r); c.restore();
-    c.strokeStyle = P.sno; c.lineWidth = Math.max(1.5, r / 13); c.beginPath(); c.arc(x, y, r, 0, 6.2832); c.stroke();
-  } else {
-    sirkel(c, P.krem, x, y, r); sirkel(c, P.djup, x - r * 0.35, y - r * 0.15, r * 0.12); sirkel(c, P.djup, x + r * 0.35, y - r * 0.15, r * 0.12);
-    c.fillStyle = P.raud; c.beginPath(); c.arc(x, y + r * 0.15, r * 0.45, 0.2, Math.PI - 0.2); c.fill();
+export function teiknAndlet(k, x, y, r, bm = selfie) {
+  if (bm) { k.save(); k.beginPath(); k.arc(x, y, r, 0, 6.2832); k.clip(); k.drawImage(bm, x - r, y - r, 2 * r, 2 * r); k.restore(); }
+  else {
+    k.fillStyle = P.krem; k.beginPath(); k.arc(x, y, r, 0, 6.2832); k.fill(); k.fillStyle = P.djup;
+    for (const sx of [-0.35, 0.35]) { k.beginPath(); k.arc(x + r * sx, y - r * 0.15, r * 0.12, 0, 6.2832); k.fill(); }
+    k.fillStyle = P.raud; k.beginPath(); k.arc(x, y + r * 0.15, r * 0.45, 0.2, Math.PI - 0.2); k.fill();
   }
 }
-
-export function hending(e, tid, s) { if (e.type === 'lag_fell_ut') { kast.t0 = tid; kast.y = s.y; } }
-
-function flis(img, f, x, y) {
-  const w = img.width, off = (x * f) % w;
-  for (let px = -off; px < VERD.b; px += w) ctx.drawImage(img, px, y);
-}
-function hinder(o, sx, tid) {
-  if (o.type === 'kran') {
-    rect(ctx, P.oransje, sx, o.y, o.w, o.h - 14);
-    ctx.fillStyle = P.djup; for (let y = o.y + 6; y < o.y + o.h - 30; y += 26) { poly(ctx, P.djup, [sx + 6, y, sx + o.w - 6, y + 20, sx + o.w - 6, y + 24, sx + 6, y + 4]); }
-    rect(ctx, P.djup, sx + 20, o.y + o.h - 16, o.w - 40, 16);
-  } else if (o.type === 'mast') {
-    rect(ctx, P.raud, sx + 8, o.y + 18, 14, o.h); rect(ctx, P.djup, sx, o.y, o.w, 20); rect(ctx, P.oransje, sx + 3, o.y + 4, o.w - 6, 10);
-  } else if (o.type === 'flaggstong') {
-    rect(ctx, P.sno, sx, o.y, 8, o.h); rect(ctx, P.raud, sx + 8, o.y + 2, 46, 30); rect(ctx, P.sno, sx + 20, o.y + 2, 8, 30); rect(ctx, P.sno, sx + 8, o.y + 13, 46, 8);
-    rect(ctx, P.djup, sx + 22, o.y + 2, 4, 30); rect(ctx, P.djup, sx + 8, o.y + 15, 46, 4);
-  } else if (o.type === 'hogspent') {
-    if (o.h <= 8) { rect(ctx, P.oransje, sx, o.y + 2, o.w, 4); return; }
-    rect(ctx, P.djup, sx, o.y, o.w, o.h); rect(ctx, P.sno, sx + 4, o.y + 10, o.w - 8, 4); rect(ctx, P.sno, sx + 4, o.y + 40, o.w - 8, 4);
-  } else { // måse
-    const v = Math.sin(tid * 14 + o.fa) * 10;
-    poly(ctx, P.djup, [sx - 26, o.y - 4 - v, sx - 4, o.y - 2, sx + 4, o.y - 2, sx + 26, o.y - 4 - v, sx + 2, o.y + 4, sx - 2, o.y + 4]);
-    ctx.fillStyle = P.sno; ctx.beginPath(); ctx.ellipse(sx, o.y + 2, 20, 10, 0, 0, 6.2832); ctx.fill();
-    poly(ctx, P.oransje, [sx - 18, o.y, sx - 30, o.y + 4, sx - 18, o.y + 6]); sirkel(ctx, P.djup, sx - 12, o.y - 2, 2.5);
-  }
-}
-function lagfigur(x, y, i, kjem) {
-  rect(ctx, P.djup, x + 8, y - 8, 9, 18); poly(ctx, P.oransje, [x + 9, y + 10, x + 12.5, y + 18 + kjem * 8, x + 16, y + 10]);
-  sirkel(ctx, P.krem, x, y, 13); rect(ctx, i % 2 ? P.oransje : P.raud, x - 13, y + 9, 26, 6); rect(ctx, i % 2 ? P.djup : P.sno, x - 4, y + 9, 6, 6);
-  sirkel(ctx, P.djup, x - 4, y - 3, 1.8); sirkel(ctx, P.djup, x + 4, y - 3, 1.8);
-}
-function forseinkaY(s, d) {
-  const mål = s.t - d; let i = hist.i;
-  for (let n = 0; n < 255; n++) { i = (i + 255) & 255; if (hist.t[i] <= mål) return hist.y[i]; }
-  return s.y;
+export function hending(e, tid, s) {
+  if (e.type === 'lag_fell_ut') { kast.t0 = tid; kast.y = s.y; }
+  if (e.type === 'etappe') { if (e.n !== sisteE || e.runde > 0) { fade.fra = sisteE; fade.t0 = tid; } sisteE = e.n; bannerE = e.n; rydLag(e.n); }
 }
 
-export function teikn(s, tid, hald) {
-  const c = ctx; if (!c) return;
-  const u = (s.x % LOOP_LENGD) / LOOP_LENGD, kveld = glatt(0.35, 0.8, u) * (1 - glatt(0.95, 1, u));
-  // Himmel (einaste gradient) og bakgrunnslag
-  c.fillStyle = himmelDag; c.fillRect(0, 0, VERD.b, 620);
-  if (kveld > 0.01) { c.globalAlpha = kveld; c.fillStyle = himmelKveld; c.fillRect(0, 0, VERD.b, 620); c.globalAlpha = 1; }
-  flis(fliser.fjell, LAG[0].faktor, s.x, 240);
-  flis(fliser.rygg, LAG[1].faktor, s.x, 400);
-  const off = (s.x * LAG[2].faktor) % LAG[2].breidd;
-  for (let i = 0; i < STADER.length; i++) {
-    const st = STADER[i], img = sprite[st.id]; let x = st.sx - off;
-    if (x < -800) x += LAG[2].breidd;
-    if (x < -img.width / 2 - 10 || x > VERD.b + img.width / 2) continue;
-    const x0 = x - img.width / 2, y0 = BAKKE - img.height; c.drawImage(img, x0, y0);
-    if (st.id === 'fosshaugane') { // tribunane fyller seg i takt med tilskodarar
-      const del = Math.min(1, s.tilskodarar / 7025), n = Math.floor(del * 4 * 4 * 18);
-      for (let k = 0; k < n; k++) { const tb = k % 4, r = (k >> 2) % 4, col = Math.floor(k / 16); rect(c, (k % 3 === 0) ? P.oransje : (k % 3 === 1 ? P.raud : P.sno), x0 + 16 + tb * 172 + col * 8.4, y0 + 90 + r * 22, 6, 12); }
-    } else if (st.id === 'sentrumslys' && kveld > 0.05) {
-      c.globalAlpha = kveld; for (let k = 0; k < LYS.length; k += 2) rect(c, P.oransje, x0 + LYS[k], y0 + LYS[k + 1], 10, 12); c.globalAlpha = 1;
+// ---------- Hinder ----------
+function hinder(o, s, sx, tid) {
+  const t = s.t, d = HINDER[o.type], fa = farleg(o, t);
+  switch (o.type) {
+    case 'kran': rect(P.oransje, sx, TAK, o.w, o.h); for (let y = TAK + 10; y < TAK + o.h - 14; y += 28) rect(P.djup, sx + 8, y, o.w - 16, 6); rect(P.djup, sx - 30, TAK, o.w + 60, 10); rect(P.djup, sx + o.w / 2 - 12, TAK + o.h - 14, 24, 14); break;
+    case 'maase': sirk(P.sno, sx, o.y, o.r * 0.8); poly(P.graa, sx - o.r * 1.4, o.y - 6 + 6 * Math.sin(tid * 14), sx, o.y - 2, sx + o.r * 1.4, o.y - 6 + 6 * Math.sin(tid * 14)); poly(P.oransje, sx - o.r * 0.8, o.y, sx - o.r * 1.3, o.y + 3, sx - o.r * 0.8, o.y + 6); break;
+    case 'mast': rect(P.graa, sx + o.w / 2 - 6, o.y + 16, 12, o.h); rect(P.djup, sx, o.y, o.w, 20); rect(P.gul, sx + 4, o.y + 4, o.w - 8, 10); break;
+    case 'flaggstong': rect(P.sno, sx + o.w / 2 - 4, o.y, 8, o.h); poly(P.raud, sx + o.w / 2 + 4, o.y + 4, sx + o.w / 2 + 60, o.y + 18 + 4 * Math.sin(tid * 6), sx + o.w / 2 + 4, o.y + 34); sirk(P.oransje, sx + o.w / 2, o.y, 7); break;
+    case 'skilt': { const ax = o.gx + 45 - s.x; c.save(); c.strokeStyle = P.djup; c.lineWidth = 4; c.beginPath(); c.moveTo(ax, TAK); c.lineTo(sx, o.y); c.stroke(); c.restore(); rect(P.oransje, sx - o.r, o.y - o.r * 0.8, 2 * o.r, 1.6 * o.r); rect(P.djup, sx - o.r * 0.6, o.y - 4, o.r * 1.2, 8); break; }
+    case 'fontene': case 'damp': {
+      const per = d.paa + d.av, fase = t < o.tOn ? -1 : (t - o.tOn) % per, varsel = !fa && ((t < o.tOn && o.tOn - t <= d.varsel) || (fase >= d.paa && per - fase <= d.varsel));
+      const fot = o.type === 'damp' ? P.graa : P.djup, str = o.type === 'damp' ? P.sno : P.is;
+      rect(fot, sx - 6, GOLV - 30, o.w + 12, 30 + VERD.h - GOLV);
+      if (o.type === 'damp') rect(P.raud, sx + o.w / 2 - 14, GOLV - 70, 28, 40);
+      if (fa) { rect(str, sx, o.y, o.w, GOLV - 30 - o.y); sirk(str, sx + o.w / 2, o.y + 6, o.w / 2 + 4); }
+      else if (varsel && Math.floor(tid * 8) % 2 === 0) rect(P.oransje, sx - 6, GOLV - 34, o.w + 12, 8);
+      break;
     }
+    case 'flomlys':
+      rect(P.graa, sx - 8, o.y - 10, 14, 36);
+      if (o.tF >= 0 && t < o.tF) { c.fillStyle = P.gul; for (let x = 0; x < VERD.b; x += 40) c.fillRect(x, o.y + 6, 22, 4); }
+      else if (fa) { rect(P.gul, 0, o.y, VERD.b, o.h); rect(P.sno, 0, o.y + 5, VERD.b, o.h - 10); }
+      break;
+    case 'tkrok': { const n = 4, sp = o.w / n; rect(P.djup, sx, TAK, o.w, 6); for (let i = 0; i < n; i++) { const hx = sx + ((i * sp + tid * 40) % o.w); rect(P.graa, hx, TAK + 6, 5, o.h - 20); rect(P.oransje, hx - 16, TAK + o.h - 16, 37, 8); } break; }
+    case 'tre': { const mx = sx + o.w / 2; rect(P.djup, mx - 6, o.y + o.h * 0.5, 12, o.h * 0.5);
+      if ((o.g & 1) === 0) for (let i = 0; i < 3; i++) poly(P.gran, mx - o.w / 2 - 6 + i * 6, o.y + 40 + i * (o.h * 0.22), mx, o.y + i * (o.h * 0.2), mx + o.w / 2 + 6 - i * 6, o.y + 40 + i * (o.h * 0.22));
+      else { rect(P.sno, mx - 5, o.y, 10, o.h); sirk(P.eng, mx, o.y + 20, o.w / 2 + 6); } break; }
+    case 'traakkemaskin': rect(P.raud, sx, o.y, o.w, o.h - 20); rect(P.djup, sx - 4, o.y + o.h - 22, o.w + 8, 22); rect(P.sno, sx + 14, o.y + 8, 36, 24);
+      if (o.tF >= 0 && t < o.tF + 0.3 && Math.floor(tid * 10) % 2 === 0) { sirk(P.gul, sx + 4, o.y + 40, 10); sirk(P.gul, sx + 4, o.y + 14, 6); } break;
+    case 'snoefokk': c.fillStyle = 'rgba(244,248,251,0.55)'; for (let i = 0; i < 30; i++) { const px = sx + ((i * 97) % o.w), py = TAK + ((i * 131 + (o.a < 0 ? -1 : 1) * tid * 220) % (GOLV - TAK) + (GOLV - TAK)) % (GOLV - TAK); c.fillRect(px, py, 4, 14); }
+      poly(P.sno, sx + o.w / 2 - 14, o.a < 0 ? 110 : 600, sx + o.w / 2, o.a < 0 ? 84 : 626, sx + o.w / 2 + 14, o.a < 0 ? 110 : 600); break;
+    case 'hogspent': rect(P.djup, sx, o.y, o.w, o.h); if (o.w > 20) rect(P.oransje, sx + o.w / 2 - 6, o.y - 4, 12, 12); else rect(P.djup, sx - 10, o.y, o.w + 20, 8); break;
   }
-  // Fjorden (enkel animert vassflate) og promenaden
-  rect(c, P.fjord, 0, BAKKE, VERD.b, 40);
-  c.fillStyle = P.sno; c.globalAlpha = 0.35; c.beginPath(); c.moveTo(0, BAKKE + 14);
-  for (let x = 0; x <= VERD.b; x += 40) c.lineTo(x, BAKKE + 14 + Math.sin((x + s.x) * 0.02 + tid * 2) * 4);
-  c.lineTo(VERD.b, BAKKE + 20); c.lineTo(0, BAKKE + 20); c.fill(); c.globalAlpha = 1;
-  rect(c, P.krem, 0, 650, VERD.b, 70);
-  for (let x = -((s.x) % 120); x < VERD.b; x += 120) rect(c, P.djup, x, 680, 60, 6);
-  if (kveld > 0.01) { c.globalAlpha = kveld * 0.35; rect(c, P.skum, 0, 0, VERD.b, VERD.h); c.globalAlpha = 1; }
-
-  // Eple, saft og hinder (sterkare kontrast enn bakgrunnen)
-  for (let i = 0; i < s.mynt.length; i++) {
-    const m = s.mynt[i]; if (!m.aktiv) continue; const x = m.x - s.x; if (x < -30 || x > VERD.b + 30) continue;
-    sirkel(c, i % 3 === 0 ? P.eng : P.raud, x, m.y, MYNT_R); sirkel(c, P.sno, x - 5, m.y - 5, 3.5);
-    rect(c, P.djup, x - 1.5, m.y - MYNT_R - 6, 3, 8); poly(c, P.eng, [x + 1, m.y - MYNT_R - 2, x + 11, m.y - MYNT_R - 9, x + 6, m.y - MYNT_R]);
-  }
-  if (s.flaske.aktiv) { const x = s.flaske.x - s.x, y = s.flaske.y; rect(c, P.raud, x - 11, y - 12, 22, 30); rect(c, P.raud, x - 5, y - 22, 10, 12); rect(c, P.sno, x - 6, y - 27, 12, 6); rect(c, P.krem, x - 11, y - 2, 22, 10); }
-  for (let i = 0; i < s.hinder.length; i++) {
-    const o = s.hinder[i]; if (!o.aktiv) continue; const x = o.x - s.x;
-    if (x > VERD.b + 40 || x + Math.max(o.w, 30) < -40) continue; hinder(o, x, tid);
-  }
-
-  // Lagkameratar i formasjon (0,15 s forseinking per figur)
-  hist.t[hist.i] = s.t; hist.y[hist.i] = s.y; hist.i = (hist.i + 1) & 255;
-  flamme += ((hald && !s.ferdig ? 1 : 0.25) - flamme) * 0.25;
-  for (let i = s.tropp - 1; i >= 0; i--) lagfigur(SPELAR_X - 58 - i * 42, forseinkaY(s, 0.15 * (i + 1)) + 10 + (i % 2) * 8, i, flamme);
-  const kt = tid - kast.t0;
-  if (kt >= 0 && kt < 0.9) { c.save(); c.globalAlpha = 1 - kt / 0.9; c.translate(SPELAR_X - 60 - kt * 500, kast.y + kt * kt * 900); c.rotate(kt * 9); lagfigur(0, 0, 1, 0); c.restore(); }
-  // Spelaren: jetpack, flamme (raud saftdamp under saft) og andlet
-  if (!(s.uskadd > 0 && Math.floor(tid * 12) % 2)) {
-    const x = SPELAR_X, y = s.y, l = 12 + flamme * 34;
-    rect(c, P.djup, x - R - 12, y - 18, 18, 38); rect(c, P.oransje, x - R - 12, y - 18, 18, 6);
-    poly(c, s.saftTid > 0 ? P.raud : P.oransje, [x - R - 11, y + 20, x - R - 3, y + 20 + l, x - R + 5, y + 20]);
-    poly(c, P.sno, [x - R - 7, y + 20, x - R - 3, y + 20 + l * 0.45, x - R + 1, y + 20]);
-    if (s.saftTid > 0) { c.globalAlpha = 0.45; for (let k = 0; k < 4; k++) sirkel(c, P.raud, x - R - 3 - k * 16, y + 24 + l + ((tid * 60 + k * 13) % 12), 5 + k * 2); c.globalAlpha = 1; }
-    teiknAndlet(c, x, y, R);
-  }
+  tel(o.type);
 }
+function prosjektil(p, sx, tid) {
+  if (p.type === 'fotball') { sirk(P.sno, sx, p.y, p.r); sirk(P.djup, sx + 3, p.y - 2, p.r * 0.38); }
+  else if (p.type === 'fly') { rect(P.sno, sx - 30, p.y - 6, 60, 12); poly(P.raud, sx + 30, p.y - 6, sx + 38, p.y, sx + 30, p.y + 6); poly(P.fjord, sx - 6, p.y, sx + 6, p.y - 22, sx + 14, p.y); poly(P.fjord, sx - 30, p.y - 6, sx - 34, p.y - 18, sx - 22, p.y - 6); }
+  else for (let k = 0; k < p.n; k++) { const bx = sx + FLOKK[k][0], by = p.y + FLOKK[k][1]; sirk(P.sno, bx, by, p.r * 0.75); poly(P.graa, bx - p.r * 1.2, by - 4 + 5 * Math.sin(tid * 16 + k), bx, by, bx + p.r * 1.2, by - 4 + 5 * Math.sin(tid * 16 + k)); }
+  tel(p.type);
+}
+function varselMerke(v, s, tid) {
+  if (Math.floor(tid * 6) % 2) return;
+  if (v.type === 'fly') { sirk(P.gul, VERD.b - 30, v.y, 10); sirk(P.raud, VERD.b - 56, v.y, 8); return; }
+  poly(P.oransje, VERD.b - 8, v.y - 26, VERD.b - 52, v.y, VERD.b - 8, v.y + 26); rect(P.djup, VERD.b - 24, v.y - 12, 6, 16); rect(P.djup, VERD.b - 24, v.y + 8, 6, 6);
+}
+// ---------- Samleobjekt og kraftobjekt ----------
+function samle(m, sx, tid) {
+  const y = m.y + Math.sin(tid * 4 + m.x * 0.01) * 2, r = MYNT_R;
+  switch (m.type) {
+    case 'eple': sirk((m.x & 64) ? P.eng : P.raud, sx, y, r); rect(P.djup, sx - 1, y - r - 5, 3, 7); poly(P.eng, sx + 2, y - r - 2, sx + 12, y - r - 8, sx + 8, y - r + 1); break;
+    case 'plomme': c.fillStyle = P.skum; c.beginPath(); c.ellipse(sx, y, r * 0.8, r, 0, 0, 6.2832); c.fill(); rect(P.eng, sx - 1, y - r - 5, 3, 7); break;
+    case 'skjerf': rect(P.raud, sx - r, y - 6, 2 * r, 12); rect(P.sno, sx - r / 3, y - 6, r / 1.5, 12); rect(P.raud, sx + r - 8, y + 6, 8, 12); break;
+    case 'morell': sirk(P.morell, sx - 7, y + 4, r * 0.6); sirk(P.morell, sx + 7, y + 6, r * 0.6); poly(P.eng, sx - 7, y - 2, sx + 2, y - r - 6, sx + 7, y); break;
+    case 'kakao': rect(P.krem, sx - r * 0.8, y - r * 0.6, r * 1.6, r * 1.4); rect(P.djup, sx - r * 0.6, y - r * 0.6, r * 1.2, 5); rect(P.krem, sx + r * 0.8, y - 4, 6, 10); break;
+    case 'snoekrystall': c.fillStyle = P.is; for (let k = 0; k < 3; k++) { c.save(); c.translate(sx, y); c.rotate(k * 1.047 + tid); c.fillRect(-r, -2, 2 * r, 4); c.restore(); } sirk(P.sno, sx, y, 4); break;
+    case 'lyspaere': sirk(P.gul, sx, y - 3, r * 0.85); rect(P.graa, sx - 6, y + r * 0.6, 12, 8); break;
+  }
+  tel(m.type);
+}
+function kraft(k, sx, tid) {
+  const y = k.y + Math.sin(tid * 3) * 4, r = KRAFT_R;
+  sirk('rgba(244,248,251,0.35)', sx, y, r + 8);
+  switch (k.type) {
+    case 'saft': rect(P.raud, sx - 9, y - 10, 18, 26); rect(P.sno, sx - 5, y - 20, 10, 10); rect(P.krem, sx - 9, y, 18, 6); break;
+    case 'regnjakke': poly(P.oransje, sx - 16, y + 16, sx - 12, y - 12, sx, y - 18, sx + 12, y - 12, sx + 16, y + 16); rect(P.djup, sx - 1, y - 12, 3, 28); break;
+    case 'fruktkorg': rect(P.krem, sx - 16, y - 2, 32, 16); sirk(P.raud, sx - 7, y - 4, 7); sirk(P.eng, sx + 7, y - 4, 7); break;
+    case 'fjordbaot': poly(P.raud, sx - 20, y, sx + 20, y, sx + 14, y + 10, sx - 14, y + 10); rect(P.djup, sx - 1, y - 20, 3, 20); poly(P.sno, sx + 2, y - 20, sx + 16, y - 4, sx + 2, y - 4); break;
+    case 'supporterbuss': rect(P.raud, sx - 20, y - 10, 40, 20); vind(P.sno, sx - 16, y - 7, 4, 1, 9, 0, 6, 7); sirk(P.djup, sx - 11, y + 10, 5); sirk(P.djup, sx + 11, y + 10, 5); break;
+    case 'maonaskin': sirk(P.gul, sx, y, 15); sirk(P.skum, sx + 7, y - 4, 13); break;
+  }
+  tel('kraft:' + k.type);
+}
+
+// ---------- Spelar og laget ----------
+function spelar(s, tid, hald) {
+  const y = s.y, x = SPELAR_X, kr = s.kraft && s.kraft.type;
+  if (kr === 'fjordbaot') { poly(P.raud, x - 44, y + R - 2, x + 44, y + R - 2, x + 34, y + R + 14, x - 34, y + R + 14); }
+  if (kr === 'maonaskin') { rect(P.djup, x - 46, y + R + 2, 92, 5); }
+  if (hald && !kr) { flamme = (flamme + 1) % 4; poly(kosmetikk.flamme, x - 30, y + 10, x - 22, y + 34 + flamme * 4, x - 14, y + 10); poly(P.gul, x - 26, y + 10, x - 22, y + 24 + flamme * 3, x - 18, y + 10); }
+  rect(kosmetikk.jetpack, x - 34, y - 14, 18, 30);
+  rect(P.fjord, x - 16, y + 4, 32, 26);
+  rect(kosmetikk.skjerf, x - 18, y + 2, 36, 8); rect(kosmetikk.skjerf, x - 26, y + 4, 10, 18);
+  if (s.uskadd > 0 && Math.floor(tid * 12) % 2) c.globalAlpha = 0.5;
+  teiknAndlet(c, x, y - 12, R * 0.82);
+  c.globalAlpha = 1;
+  if (s.skjold) sirk('rgba(255,138,31,0.25)', x, y, R + 16);
+  if (kr === 'supporterbuss' || kr === 'maonaskin') sirk('rgba(244,248,251,0.25)', x, y, R + 12);
+}
+function lagkamerat(x, y, i) { rect([P.raud, P.oransje, P.fjord, P.eng, P.morell][i], x - 10, y + 4, 20, 7); sirk(P.krem, x, y - 4, 10); sirk(P.djup, x + 4, y - 6, 2); }
+
+// ---------- Hovudteikning ----------
+export function teikn(s, tid, hald) {
+  if (!c) return;
+  const e = s.etappe; lagFor(e);
+  if (s.tInnEtappe > 3 && !lagCache.has((e + 1) % 6)) lagFor((e + 1) % 6); // neste etappe blir førehandsrendra midt i etappa, ikkje ved skiftet
+  if (fade.fra < 0 && lagCache.size > 2) rydLag(e);
+  // Krysstoning ved etappeskifte (1,5 s)
+  const fa = fade.fra >= 0 ? 1 - (tid - fade.t0) / 1.5 : 0;
+  bakgrunn(e, s);
+  if (fa > 0 && fade.fra !== e && lagCache.has(fade.fra)) { c.globalAlpha = fa; bakgrunn(fade.fra, s); c.globalAlpha = 1; } else if (fa <= 0) fade.fra = -1;
+  // Hodlekve: dag til skumring; etappe 6: lysa blir tende
+  const prog = Math.min(1, etappeVed(s.x).off / ETAPPAR[e].lengd);
+  if (e === 4) { c.globalAlpha = 0.3 * prog; rect(P.skum, 0, 0, VERD.b, VERD.h); c.globalAlpha = 1; }
+  // Stadlag (0,60)
+  const f2 = LAG[2].faktor, base = s.runde * LOOP_LENGD * f2, mid = s.x * f2;
+  for (let i = 0; i < STADER.length; i++) {
+    const st = STADER[i], x = st.sx + base - mid;
+    if (x < -600 || x > VERD.b + 600) continue;
+    STAD[st.id](x, s, e === 5 ? 0.3 + prog : 0);
+    if (st.skilt) skilt(st.namn, x, BAKKE + 34);
+  }
+  // Forgrunn (1,00)
+  rect(e === 4 ? P.sno : e === 0 ? P.fjord : P.gran, 0, GOLV, VERD.b, VERD.h - GOLV);
+  c.fillStyle = e === 4 ? P.is : P.djup; for (let x = -((s.x) % 80); x < VERD.b; x += 80) c.fillRect(x, GOLV + 10, 40, 4);
+  // Kveld i runde 2, natt frå runde 3
+  if (s.runde >= 1) { c.globalAlpha = s.runde === 1 ? 0.28 : 0.5; rect(s.runde === 1 ? P.skum : '#0A1426', 0, 0, VERD.b, VERD.h); c.globalAlpha = 1; }
+  // Objekt
+  for (let i = 0; i < s.mynt.length; i++) { const m = s.mynt[i]; if (m.aktiv) { const sx = m.x - s.x; if (sx > -40 && sx < VERD.b + 40) samle(m, sx, tid); } }
+  if (s.kraftObj.aktiv) { const sx = s.kraftObj.x - s.x; if (sx > -40 && sx < VERD.b + 40) kraft(s.kraftObj, sx, tid); }
+  for (let i = 0; i < s.hinder.length; i++) {
+    const o = s.hinder[i]; if (!o.aktiv || o.form === 'utlysar') continue;
+    const sx = o.x - s.x, w = o.form === 'sirkel' ? o.r : o.w;
+    if (o.type !== 'flomlys' && (sx + w < -80 || sx - (o.r || 0) > VERD.b + 80)) continue;
+    if (o.type === 'flomlys' && sx > VERD.b + 80) continue;
+    hinder(o, s, sx, tid);
+  }
+  for (let i = 0; i < s.prosjektil.length; i++) { const p = s.prosjektil[i]; if (p.aktiv) prosjektil(p, p.x - s.x, tid); }
+  for (let i = 0; i < s.varsel.length; i++) { const v = s.varsel[i]; if (v.aktiv) varselMerke(v, s, tid); }
+  // Laget i formasjon bak spelaren
+  for (let i = 0; i < s.tropp; i++) lagkamerat(SPELAR_X - 60 - i * 34, s.y + ((i % 2) ? 26 : -22) + Math.sin(tid * 3 + i) * 4, i);
+  if (tid - kast.t0 < 0.8) { const k = tid - kast.t0; lagkamerat(SPELAR_X - 60 - k * 200, kast.y + k * k * 900, 0); }
+  spelar(s, tid, hald);
+}
+export function nullstillTeljar() { for (const k of Object.keys(teljar)) delete teljar[k]; }
